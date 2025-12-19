@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Air Canvas - Final Self-Correction</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+ 
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+
+    <style>
+        body { margin: 0; background: #000; overflow: hidden; font-family: sans-serif; }
+        canvas { position: absolute; top: 0; left: 0; transform: scaleX(-1); width: 100vw; height: 100vh; object-fit: cover; }
+        #drawing-canvas { z-index: 5; pointer-events: none; }
+        #ui-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 10; pointer-events: none; }
+        #loading { position: fixed; inset: 0; background: #0a0a0a; display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 100; color: white; text-align: center; }
+        .spinner { width: 50px; height: 50px; border: 5px solid #333; border-top: 5px solid #3b82f6; border-radius: 50%; animation: spin 1s linear infinite; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body>
+
+    <div id="loading">
+        <div class="spinner mb-4"></div>
+        <h2 class="text-xl font-bold mb-1">Connecting to AI...</h2>
+        <p id="status" class="text-gray-400 text-sm px-10">Please ensure you have internet access.</p>
+        <p id="sub-status" class="text-[10px] text-gray-600 mt-4 max-w-xs">If this is stuck for more than 20 seconds, your firewall or internet provider might be blocking Google's AI models.</p>
+        <button onclick="location.reload()" class="mt-6 pointer-events-auto bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded-full text-xs font-bold transition">RETRY CONNECTION</button>
+    </div>
+
+    <video id="input_video" style="display:none" playsinline></video>
+    <canvas id="output_canvas"></canvas>
+    <canvas id="drawing_canvas"></canvas>
+
+    <div id="ui-layer">
+        <div class="absolute top-5 left-1/2 -translate-x-1/2 flex gap-2 pointer-events-auto">
+            <div id="purple" class="w-10 h-10 rounded-full border-2 border-white cursor-pointer bg-[#FF00FF]"></div>
+            <div id="blue" class="w-10 h-10 rounded-full border-2 border-white cursor-pointer bg-[#0000FF]"></div>
+            <div id="green" class="w-10 h-10 rounded-full border-2 border-white cursor-pointer bg-[#00FF00]"></div>
+            <div id="yellow" class="w-10 h-10 rounded-full border-2 border-white cursor-pointer bg-[#FFFF00]"></div>
+            <div id="eraser" class="w-10 h-10 rounded-full border-2 border-white cursor-pointer bg-black flex items-center justify-center text-[8px] text-white font-bold">ERASER</div>
+        </div>
+
+        <div class="absolute bottom-10 left-10 bg-black/80 px-4 py-2 rounded-xl border border-white/10 text-white">
+            <span id="mode-text" class="text-blue-400 font-bold uppercase text-[10px] tracking-tighter">Initializing...</span>
+        </div>
+        
+        <button id="clear-btn" class="absolute bottom-10 right-10 pointer-events-auto bg-red-600 hover:bg-red-700 text-white px-8 py-3 rounded-2xl font-black shadow-xl transition-all">CLEAR (C)</button>
+    </div>
+
+    <script>
+        const statusText = document.getElementById('status');
+        const modeText = document.getElementById('mode-text');
+        
+        let currentColor = "#FF00FF";
+        let isEraser = false;
+
+        document.getElementById('purple').onclick = () => { currentColor = "#FF00FF"; isEraser = false; };
+        document.getElementById('blue').onclick = () => { currentColor = "#0000FF"; isEraser = false; };
+        document.getElementById('green').onclick = () => { currentColor = "#00FF00"; isEraser = false; };
+        document.getElementById('yellow').onclick = () => { currentColor = "#FFFF00"; isEraser = false; };
+        document.getElementById('eraser').onclick = () => { isEraser = true; };
+
+        function onResults(results) {
+           
+            const loading = document.getElementById('loading');
+            if (loading.style.display !== 'none') {
+                loading.style.display = 'none';
+            }
+
+            const canvas = document.getElementById('output_canvas');
+            const ctx = canvas.getContext('2d');
+            const dCanvas = document.getElementById('drawing_canvas');
+            const dCtx = dCanvas.getContext('2d');
+
+            ctx.save();
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(results.image, 0, 0, canvas.width, canvas.height);
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmarks = results.multiHandLandmarks[0];
+                
+                
+                const indexUp = landmarks[8].y < landmarks[6].y;
+                const middleUp = landmarks[12].y < landmarks[10].y;
+                
+                const x = landmarks[8].x * canvas.width;
+                const y = landmarks[8].y * canvas.height;
+
+                if (indexUp && !middleUp) {
+                    modeText.innerText = isEraser ? "ERASING" : "DRAWING";
+                    
+                    if (isEraser) {
+                        dCtx.globalCompositeOperation = 'destination-out';
+                        dCtx.lineWidth = 50;
+                    } else {
+                        dCtx.globalCompositeOperation = 'source-over';
+                        dCtx.strokeStyle = currentColor;
+                        dCtx.lineWidth = 10;
+                    }
+                    
+                    dCtx.lineTo(x, y);
+                    dCtx.stroke();
+                    dCtx.beginPath();
+                    dCtx.moveTo(x, y);
+                } else if (indexUp && middleUp) {
+                    modeText.innerText = "MOVING / SELECTING";
+                    dCtx.beginPath();
+                } else {
+                    modeText.innerText = "HAND DETECTED";
+                    dCtx.beginPath();
+                }
+
+               
+                if (typeof drawConnectors !== 'undefined') {
+                    drawConnectors(ctx, landmarks, HAND_CONNECTIONS, {color: '#ffffff', lineWidth: 2});
+                    drawLandmarks(ctx, landmarks, {color: currentColor, lineWidth: 1, radius: 2});
+                }
+            } else {
+                modeText.innerText = "NO HAND SEEN";
+            }
+            ctx.restore();
+        }
+
+        async function init() {
+            try {
+                const videoElement = document.getElementById('input_video');
+                const canvasElement = document.getElementById('output_canvas');
+                const drawingCanvas = document.getElementById('drawing_canvas');
+                
+         
+                const resize = () => {
+                    canvasElement.width = window.innerWidth;
+                    canvasElement.height = window.innerHeight;
+                    drawingCanvas.width = window.innerWidth;
+                    drawingCanvas.height = window.innerHeight;
+                    drawingCanvas.getContext('2d').lineCap = 'round';
+                    drawingCanvas.getContext('2d').lineJoin = 'round';
+                };
+                window.addEventListener('resize', resize);
+                resize();
+
+                statusText.innerText = "Downloading AI Hand Models...";
+                
+                
+                const hands = new Hands({
+                    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+                });
+
+                hands.setOptions({
+                    maxNumHands: 1,
+                    modelComplexity: 1,
+                    minDetectionConfidence: 0.5,
+                    minTrackingConfidence: 0.5
+                });
+
+                hands.onResults(onResults);
+
+                statusText.innerText = "Waiting for Camera Permission...";
+
+                const camera = new Camera(videoElement, {
+                    onFrame: async () => {
+                        await hands.send({image: videoElement});
+                    },
+                    width: 1280,
+                    height: 720
+                });
+
+                await camera.start();
+                statusText.innerText = "AI Loaded. Put your hand in front of camera!";
+                
+            } catch (e) {
+                statusText.innerHTML = `<span class="text-red-500 font-bold">ERROR:</span> ${e.message}`;
+                console.error(e);
+            }
+        }
+
+        window.onload = init;
+
+        document.getElementById('clear-btn').onclick = () => {
+            const dc = document.getElementById('drawing_canvas');
+            dc.getContext('2d').clearRect(0, 0, dc.width, dc.height);
+        };
+        window.onkeydown = (e) => {
+            if (e.key.toLowerCase() === 'c') document.getElementById('clear-btn').click();
+        };
+    </script>
+</body>
+</html>
